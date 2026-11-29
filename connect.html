@@ -691,4 +691,39 @@ async function cbUpdateApp(){
 }
 const cbR18Render=render;render=function(){cbR18Render();if(customerMode)return;const v=document.getElementById('v');if(inShared()&&['owner','worker'].includes(sharedClient.role)&&!document.getElementById('cb-account-entry')){const b=document.createElement('button');b.id='cb-account-entry';b.className='btn s';b.textContent='حساب العامل الحالي';b.onclick=cbWorkerSummary;v.prepend(b);}};
 if(!customerMode){const n=document.createElement('div');n.id='cb-release';n.className='card sub';n.style.cssText='margin:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px';n.innerHTML='<b>إصدار ١٨</b><button id="cb-update-app" class="btn s" onclick="cbUpdateApp()">تحديث النسخة</button>';document.querySelector('header').after(n);}render();
+</script><script>
+// R19: dough handed to the worker, compared with waffles sold in the same worker period.
+let cbDoughView=null,cbDoughBusy=false,cbDoughJob=null;
+const cbDoughNum=n=>(+n||0).toLocaleString('ar-EG',{maximumFractionDigits:1});
+function cbDoughErr(e){const m={OWNER_ONLY:'الشاشة دي للمالك بس.',BAD_GRAMS:'اكتب جرامات صحيحة أكبر من صفر.',BAD_NOTE:'الملاحظة طويلة جدًا، اختصرها.',NO_WORKER:'مفيش حساب عامل مربوط بالتقفيلة.',HANDOVER_NOT_FOUND:'الاستلام مش موجود. اقفل الشاشة وافتحها تاني.',ALREADY_VOIDED:'الاستلام ده ملغي بالفعل.',OLD_PERIOD_READONLY:'الاستلام ده من تقفيلة قديمة ومش بيتعدل.',PRODUCT_NOT_FOUND:'المنتج مش موجود في المنيو.',IDEMPOTENCY_REQUIRED:'أعد المحاولة من الشاشة.'};return m[e?.message]||sharedError(e);}
+async function cbDoughFetch(){const d=await sharedClient.request('/rest/v1/rpc/cb_dough_account',{method:'POST',body:{p_ledger:sharedConfig.ledgerId}});cbDoughView=d;return d;}
+async function cbDoughOpen(){if(!inShared()||sharedClient.role!=='owner'||cbDoughBusy)return;cbDoughBusy=true;try{await cbDoughFetch();cbDoughShow();}catch(e){alert(cbDoughErr(e));}finally{cbDoughBusy=false;}}
+async function cbDoughRefresh(){try{await cbDoughFetch();cbDoughShow();}catch(e){alert(cbDoughErr(e));}}
+function cbDoughShow(){
+ const d=cbDoughView;if(!d)return;
+ const handed=+d.handed||0,consumed=+d.consumed||0,left=+d.left||0,waffles=+d.waffles||0;
+ const first=(d.products||[])[0];
+ const unit=first?(+first.grams||135):135;
+ const eq=unit?Math.abs(left)/unit:0;
+ const verdict=left>0?('باقي عند العامل '+cbDoughNum(left)+' جم'):(left<0?('مباع أكتر من العجين بـ '+cbDoughNum(-left)+' جم'):'مطابق');
+ const counted=(d.products||[]).map(p=>'<div class="card"><div class="row"><span>'+E(p.name)+'</span><b>'+cbDoughNum(p.grams)+' جم</b></div><button class="btn s" onclick="cbDoughEditProduct(\''+E(p.id)+'\','+p.grams+')">تعديل الجرامات</button> <button class="btn s" onclick="cbDoughDropProduct(\''+E(p.id)+'\')">إزالة</button></div>').join('')||'<p class="sub">مفيش منتجات محسوبة. أضف الوافل من تحت.</p>';
+ const have={};(d.products||[]).forEach(p=>{have[p.id]=1});
+ const options=(S.products||[]).filter(p=>!have[p.id]).map(p=>'<option value="'+E(p.id)+'">'+E(p.name)+'</option>').join('');
+ const rows=(d.handovers||[]).map(h=>'<div class="card"><div class="row"><span>'+cbPeriodTime(h.t)+(h.open?' · مفتوح':'')+'</span><b>'+cbDoughNum(h.grams)+' جم</b></div>'+(h.note?'<div class="sub">'+E(h.note)+'</div>':'')+'<div class="sub">متباع '+cbDoughNum(h.waffles)+' وافلة · مستهلك '+cbDoughNum(h.consumed)+' جم · الفرق '+cbDoughNum(h.left)+' جم</div><button class="btn s" onclick="cbDoughVoid(\''+E(h.id)+'\')">إلغاء الاستلام</button></div>').join('')||'<p class="sub">مفيش استلام مسجل في التقفيلة دي.</p>';
+ const voided=(d.voided||[]).map(h=>'<div class="card sub">ملغي: '+cbDoughNum(h.grams)+' جم · '+cbPeriodTime(h.t)+'</div>').join('');
+ modal('<h3>عجين الوافل</h3><p class="sub">من '+cbPeriodTime(d.starts_at)+'<br>بيتصفّر لوحده مع قفل تقفيلة العامل. العجين بيتقارن بمبيعات العامل في نفس التقفيلة.</p>'+
+ '<div class="card"><p>العجين المستلم: <b>'+cbDoughNum(handed)+' جم</b></p><p>الوافل المتباع: <b>'+cbDoughNum(waffles)+'</b></p><p>المستهلك: <b>'+cbDoughNum(consumed)+' جم</b></p><b>الفرق: '+verdict+'</b><p class="sub">'+cbDoughNum(left)+' جم تعادل تقريبًا '+cbDoughNum(eq)+' وافلة على '+cbDoughNum(unit)+' جم للوافلة</p></div>'+
+ '<h4>تسجيل عجين مستلم</h4><div class="card"><label>جرامات العجين</label><input id="cb-dough-g" type="number" inputmode="numeric" min="1" step="1" placeholder="1500"><label>ملاحظة (اختياري)</label><input id="cb-dough-n" maxlength="200" placeholder="مثال: عجينة الصبح"><button class="btn" onclick="cbDoughAdd()">تسجيل الاستلام</button><p class="sub">لو الحفظ ما اتأكدش، اضغط تاني: نفس العملية مش هتتسجل مرتين.</p></div>'+
+ '<h4>الاستلامات في التقفيلة</h4>'+rows+voided+
+ '<h4>المنتجات المحسوبة</h4>'+counted+(options?'<div class="card"><label>أضف منتج للعجين</label><select id="cb-dough-p">'+options+'</select><label>جرامات للواحدة</label><input id="cb-dough-pg" type="number" inputmode="numeric" min="1" step="1" placeholder="135"><button class="btn s" onclick="cbDoughAddProduct()">إضافة</button></div>':'')+
+ '<button class="btn s" onclick="closeM()">رجوع</button>');
+}
+function cbDoughAdd(){const g=+document.getElementById('cb-dough-g').value;const note=document.getElementById('cb-dough-n').value.trim();if(!(g>0)){alert('اكتب جرامات العجين الأول.');return;}if(!cbDoughJob)cbDoughJob={p_ledger:sharedConfig.ledgerId,p_grams:g,p_note:note||null,p_request:crypto.randomUUID()};cbDoughAddSend();}
+async function cbDoughAddSend(){if(cbDoughBusy)return;cbDoughBusy=true;try{await sharedClient.request('/rest/v1/rpc/cb_dough_add',{method:'POST',body:cbDoughJob});cbDoughJob=null;toast('اتسجل استلام العجين');await cbDoughRefresh();}catch(e){if(e.definitive){cbDoughJob=null;alert(cbDoughErr(e));}else{alert('الحفظ ما اتأكدش. اضغط تسجيل الاستلام تاني، مش هيتسجل مرتين.');}}finally{cbDoughBusy=false;}}
+async function cbDoughVoid(id){if(cbDoughBusy)return;if(!confirm('إلغاء الاستلام ده من حساب العجين؟'))return;cbDoughBusy=true;try{await sharedClient.request('/rest/v1/rpc/cb_dough_void',{method:'POST',body:{p_ledger:sharedConfig.ledgerId,p_id:id,p_request:crypto.randomUUID()}});toast('اتلغى الاستلام');await cbDoughRefresh();}catch(e){alert(cbDoughErr(e));}finally{cbDoughBusy=false;}}
+async function cbDoughEditProduct(id,current){const p=(cbDoughView.products||[]).find(x=>x.id===id)||{};const v=prompt('جرامات العجين للواحدة من '+(p.name||'')+':',current);if(v===null)return;const g=+v;if(!(g>0)){alert('اكتب رقم أكبر من صفر. للإزالة استخدم زرار الإزالة.');return;}await cbDoughSaveProduct(id,g);}
+async function cbDoughDropProduct(id){const p=(cbDoughView.products||[]).find(x=>x.id===id)||{};if(!confirm('إزالة '+(p.name||'المنتج')+' من حساب العجين؟ المبيعات المسجلة مش هتتغير.'))return;await cbDoughSaveProduct(id,0);}
+async function cbDoughAddProduct(){const sel=document.getElementById('cb-dough-p');if(!sel)return;const g=+document.getElementById('cb-dough-pg').value;if(!(g>0)){alert('اكتب جرامات للواحدة الأول.');return;}await cbDoughSaveProduct(sel.value,g);}
+async function cbDoughSaveProduct(id,grams){if(cbDoughBusy)return;cbDoughBusy=true;try{await sharedClient.request('/rest/v1/rpc/cb_dough_set',{method:'POST',body:{p_ledger:sharedConfig.ledgerId,p_product:id,p_grams:grams>0?grams:null,p_request:crypto.randomUUID()}});toast('اتحفظت جرامات المنتج');await cbDoughRefresh();}catch(e){alert(cbDoughErr(e));}finally{cbDoughBusy=false;}}
+const cbR19Render=render;render=function(){cbR19Render();if(customerMode)return;const rel=document.getElementById('cb-release');if(rel&&!rel.dataset.r19){rel.dataset.r19='1';rel.innerHTML='<b>إصدار ١٩</b><button id="cb-update-app" class="btn s" onclick="cbUpdateApp()">تحديث النسخة</button>';}if(!inShared()||sharedClient.role!=='owner')return;const v=document.getElementById('v');if(!v||document.getElementById('cb-dough-entry'))return;const b=document.createElement('button');b.id='cb-dough-entry';b.className='btn s';b.textContent='عجين الوافل';b.onclick=cbDoughOpen;v.prepend(b);};render();
 </script></body></html>
